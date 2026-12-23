@@ -1,6 +1,6 @@
 # Sketchfab Public Downloader
 
-**v1.0**
+**v1.1**
 
 **Language / Язык / 语言：** [English](README.md) | [Русский](README.ru.md) | **简体中文**
 
@@ -14,7 +14,7 @@
 
 ---
 
-## v1.0 功能
+## v1.1 功能
 
 | 功能 | 说明 |
 |---|---|
@@ -31,7 +31,7 @@
 
 ## 安装（开发者模式）
 
-1. 从 [Releases](https://github.com/seryi882/sketchfab-downloader-extension/releases) 下载 **v1.0** 源代码，或克隆仓库：
+1. 从 [Releases](https://github.com/seryi882/sketchfab-downloader-extension/releases) 下载 **v1.1** 源代码，或克隆仓库：
 
    ```bash
    git clone https://github.com/seryi882/sketchfab-downloader-extension.git

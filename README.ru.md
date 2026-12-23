@@ -1,6 +1,6 @@
 # Sketchfab Public Downloader
 
-**v1.0**
+**v1.1**
 
 **Language / Язык / 语言：** [English](README.md) | **Русский** | [简体中文](README.zh-CN.md)
 
@@ -14,7 +14,7 @@
 
 ---
 
-## Что умеет v1.0
+## Что умеет v1.1
 
 | Возможность | Описание |
 |---|---|
@@ -31,7 +31,7 @@
 
 ## Установка (режим разработчика)
 
-1. Скачайте исходники **v1.0** из [Releases](https://github.com/seryi882/sketchfab-downloader-extension/releases) или клонируйте:
+1. Скачайте исходники **v1.1** из [Releases](https://github.com/seryi882/sketchfab-downloader-extension/releases) или клонируйте:
    ```bash
    git clone https://github.com/seryi882/sketchfab-downloader-extension.git
    cd sketchfab-downloader-extension

@@ -12,6 +12,7 @@ import {
   persistLastRunLog,
   setDevModeCache,
 } from "./lib/devlog.js";
+import { zipDownloadOptions } from "./lib/zip-download-options.js";
 
 function post(port, msg) {
   try {
@@ -207,12 +208,9 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
   // The offscreen document builds the ZIP blob but has no chrome.downloads,
   // so it hands the blob URL here for the actual save.
   if (msg.action === "saveZip") {
+    const options = zipDownloadOptions(msg.url, msg.filename);
     chrome.downloads.download(
-      {
-        url: msg.url,
-        filename: msg.filename || "sketchfab-model.zip",
-        saveAs: true,
-      },
+      options,
       (downloadId) => {
         const err = chrome.runtime.lastError;
         if (err || downloadId === undefined || downloadId === null) {
@@ -221,7 +219,7 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
           sendResponse({ ok: false, error: message });
           return;
         }
-        devLog("info", "Save started", { downloadId, filename: msg.filename });
+        devLog("info", "Save started", { downloadId, filename: options.filename });
         sendResponse({ ok: true, downloadId });
       }
     );
