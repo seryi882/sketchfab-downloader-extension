@@ -41,7 +41,7 @@ async function saveViaServiceWorker(zip, filename) {
     } catch (_) {}
     throw new Error((res && res.error) || "Service worker could not save the ZIP");
   }
-  // Keep the blob alive until the Save As dialog is answered and the write starts.
+  // Keep the blob alive long enough for the browser to start reading it.
   setTimeout(() => {
     try {
       URL.revokeObjectURL(url);
