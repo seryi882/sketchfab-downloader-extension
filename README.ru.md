@@ -112,7 +112,7 @@ ModelName-abcd1234.zip              # или ModelName-abcd1234-textures.zip
 
 ## Требования
 
-- Chrome / Chromium / Edge (Manifest V3)
+- Chrome / Chromium / Edge 121+ или Firefox 128+ (Manifest V3; в Firefox: `about:debugging#/runtime/this-firefox` → «Загрузить временное дополнение…» → `manifest.json`)
 - Доступ к sketchfab.com, media.sketchfab.com, static.sketchfab.com
 
 ---

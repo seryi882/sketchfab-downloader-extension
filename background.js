@@ -3,6 +3,9 @@
  * - Relays panel ↔ offscreen (heavy decrypt / descramble / ZIP)
  * - Keeps itself alive while a job runs
  * 4K texture packs OOM the SW; the offscreen page has a real heap.
+ *
+ * Firefox has no chrome.offscreen, but its MV3 background is an event page with
+ * a DOM and a normal heap, so there the pipeline runs right here.
  */
 import {
   clearSessionLog,
@@ -12,6 +15,7 @@ import {
   persistLastRunLog,
   setDevModeCache,
 } from "./lib/devlog.js";
+import { downloadModel } from "./lib/pipeline.js";
 import { zipDownloadOptions } from "./lib/zip-download-options.js";
 
 function post(port, msg) {
@@ -62,6 +66,34 @@ async function ensureOffscreen() {
   }
 }
 
+/** Resolves once the file is on disk, so the event page outlives its blob URL. */
+async function saveFromEventPage(zip, filename) {
+  const url = URL.createObjectURL(new Blob([zip], { type: "application/zip" }));
+  try {
+    const id = await chrome.downloads.download(zipDownloadOptions(url, filename));
+    for (;;) {
+      const [item] = await chrome.downloads.search({ id });
+      if (!item || item.state === "complete") return id;
+      if (item.state === "interrupted") {
+        throw new Error(`Save failed: ${item.error || "interrupted"}`);
+      }
+      await new Promise((r) => setTimeout(r, 250));
+    }
+  } finally {
+    URL.revokeObjectURL(url);
+  }
+}
+
+/** Firefox path: same payload and result shape as the offscreen document. */
+async function runInEventPage(payload, onProgress) {
+  const { url, target, action, ...options } = payload;
+  const { zip, ...result } = await downloadModel(url, onProgress, options);
+  if (!zip || !zip.length) throw new Error("Pipeline returned empty ZIP");
+  onProgress(`Saving ${result.zipName} (${zip.length} bytes)…`);
+  const downloadId = await saveFromEventPage(zip, result.zipName);
+  return { ok: true, ...result, zipBytes: zip.length, downloadId };
+}
+
 chrome.runtime.onConnect.addListener((port) => {
   if (port.name !== "sf-pipeline") return;
 
@@ -108,8 +140,11 @@ chrome.runtime.onConnect.addListener((port) => {
         captures: captures.length,
       });
       emitProgress("Background: starting…");
-      emitProgress("Opening offscreen worker (needed for 2K/4K texture packs)…");
-      await ensureOffscreen();
+      const useOffscreen = !!chrome.offscreen;
+      if (useOffscreen) {
+        emitProgress("Opening offscreen worker (needed for 2K/4K texture packs)…");
+        await ensureOffscreen();
+      }
 
       const payload = {
         target: "offscreen",
@@ -131,8 +166,8 @@ chrome.runtime.onConnect.addListener((port) => {
       ) {
         payload.maxTextureEdge = msg.maxTextureEdge;
       }
-      let result;
-      for (let attempt = 0; attempt < 8; attempt++) {
+      let result = useOffscreen ? null : await runInEventPage(payload, emitProgress);
+      for (let attempt = 0; useOffscreen && attempt < 8; attempt++) {
         result = await new Promise((resolve) => {
           chrome.runtime.sendMessage(payload, (res) => {
             const err = chrome.runtime.lastError;

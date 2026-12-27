@@ -39,7 +39,8 @@ Repository: https://github.com/seryi882/sketchfab-downloader-extension
 2. Chrome → `chrome://extensions`
 3. Enable **Developer mode**
 4. **Load unpacked** → select this folder
-5. After every extension reload, **refresh the Sketchfab model page** (`Ctrl+F5`)
+5. Firefox 128+: open `about:debugging#/runtime/this-firefox` → **Load Temporary Add-on…** → select `manifest.json` (temporary add-ons are removed when Firefox closes)
+6. After every extension reload, **refresh the Sketchfab model page** (`Ctrl+F5`)
 
 ---
 
@@ -112,7 +113,7 @@ Protected Sketchfab maps are descrambled (PNG/JPEG, including 4K/8K). If a map c
 
 ## Requirements
 
-- Chrome / Chromium / Edge (Manifest V3)
+- Chrome / Chromium / Edge 121+ or Firefox 128+ (Manifest V3)
 - Network access to sketchfab.com, media.sketchfab.com, static.sketchfab.com
 
 ---

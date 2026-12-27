@@ -114,7 +114,7 @@ ModelName-abcd1234.zip              # 或 ModelName-abcd1234-textures.zip
 
 ## 系统要求
 
-- Chrome / Chromium / Edge（Manifest V3）
+- Chrome / Chromium / Edge 121+ 或 Firefox 128+（Manifest V3；Firefox：`about:debugging#/runtime/this-firefox` → 临时载入附加组件 → `manifest.json`）
 - 能够访问 sketchfab.com、media.sketchfab.com 和 static.sketchfab.com
 
 ---
