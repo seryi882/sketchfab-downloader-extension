@@ -12,6 +12,8 @@ UI: **English**, **Russian**, and **Simplified Chinese**. Light and dark themes.
 
 Repository: https://github.com/seryi882/sketchfab-downloader-extension
 
+GitLab mirror: https://gitlab.com/seryi882/sketchfab-downloader-extension
+
 ---
 
 ## What v1.2 does
@@ -151,12 +153,6 @@ Protected Sketchfab maps are descrambled (PNG/JPEG, including 4K/8K). If a map c
 ## Legal
 
 For personal use of **public** viewer data. Follow [Sketchfab Terms](https://sketchfab.com/terms) and each author’s license.
-
----
-
-## Related
-
-- CLI: https://github.com/seryi882/sketchfab-cli
 
 ---
 

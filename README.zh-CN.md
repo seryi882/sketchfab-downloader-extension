@@ -12,6 +12,8 @@
 
 项目地址：https://github.com/seryi882/sketchfab-downloader-extension
 
+GitLab 镜像：https://gitlab.com/seryi882/sketchfab-downloader-extension
+
 ---
 
 ## v1.2 功能
@@ -153,12 +155,6 @@ ModelName-abcd1234.zip              # 或 ModelName-abcd1234-textures.zip
 ## 法律声明
 
 本项目仅用于个人访问公共查看器数据。请遵守 [Sketchfab 服务条款](https://sketchfab.com/terms)及每个模型作者指定的许可证。
-
----
-
-## 相关项目
-
-- 命令行工具：https://github.com/seryi882/sketchfab-cli
 
 ---
 

@@ -12,6 +12,8 @@
 
 Репозиторий: https://github.com/seryi882/sketchfab-downloader-extension
 
+Зеркало на GitLab: https://gitlab.com/seryi882/sketchfab-downloader-extension
+
 ---
 
 ## Что умеет v1.2
@@ -151,12 +153,6 @@ ModelName-abcd1234.zip              # или ModelName-abcd1234-textures.zip
 ## Правовой дисклеймер
 
 Для личного доступа к **публичным** данным viewer. Соблюдайте [правила Sketchfab](https://sketchfab.com/terms) и лицензии авторов.
-
----
-
-## Связанные проекты
-
-- CLI: https://github.com/seryi882/sketchfab-cli
 
 ---
 
