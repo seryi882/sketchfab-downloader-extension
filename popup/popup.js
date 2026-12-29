@@ -12,15 +12,20 @@ import {
   savePrefs,
   applyTheme,
   jobFlagsFromPrefs,
+  normalizePrefs,
 } from "../lib/settings.js";
 import {
   isJobDirty,
+  jobPrefsPatch,
+  reconcileJobDraft,
   paintSettingsFlash as paintFlash,
   formatJobStatus,
   bindThemeSwitch,
   bindPillSwitch,
+  mountDownloadFolder,
 } from "../lib/ui-settings.js";
 import { progressFromMessage, saveTextFile } from "../lib/ui-progress.js";
+import { mountUpdateUI } from "../lib/ui-updates.js";
 
 const meta = document.getElementById("meta");
 const statusEl = document.getElementById("status");
@@ -51,6 +56,9 @@ const texToggle = document.getElementById("tex-toggle");
 const texLabel = document.getElementById("tex-label");
 const texHint = document.getElementById("tex-hint");
 const devHint = document.getElementById("dev-hint");
+const saveAsToggle = document.getElementById("save-as-toggle");
+const saveAsLabel = document.getElementById("save-as-label");
+const saveAsHint = document.getElementById("save-as-hint");
 const settingsTitle = document.getElementById("settings-title");
 const ghLinkSettings = document.getElementById("gh-link-settings");
 const themeSwitch = document.getElementById("theme-switch");
@@ -68,6 +76,8 @@ const resLabel = document.getElementById("res-label");
 const resHint = document.getElementById("res-hint");
 
 let lang = "en";
+let updateUI = null;
+let folderUI = null;
 let switching = false;
 let applied = {
   textures: false,
@@ -76,6 +86,8 @@ let applied = {
   devMode: false,
   packMode: "full",
   maxTextureEdge: 0,
+  saveAs: false,
+  downloadFolder: "",
 };
 let pendingTex = false;
 let pendingDev = false;
@@ -159,6 +171,8 @@ function showTab(name) {
 }
 
 function applyStaticI18n() {
+  updateUI?.render();
+  folderUI?.render();
   document.documentElement.lang = lang;
   titleEl.textContent = t(lang, "appName");
   taglineEl.innerHTML = `<span class="dot">●</span> ${t(lang, "tagline")}`;
@@ -172,6 +186,9 @@ function applyStaticI18n() {
   if (texLabel) texLabel.textContent = t(lang, "optTextures");
   if (texHint) texHint.textContent = t(lang, "optTexturesHint");
   if (devHint) devHint.textContent = t(lang, "optDevHint");
+  if (saveAsLabel) saveAsLabel.textContent = t(lang, "optSaveAs");
+  if (saveAsHint) saveAsHint.textContent = t(lang, "optSaveAsHint");
+  if (saveAsToggle) saveAsToggle.checked = applied.saveAs === true;
   if (ghLinkSettings) ghLinkSettings.textContent = t(lang, "githubRepo");
   if (readyEl) readyEl.textContent = t(lang, "readyDownload");
   if (themeLabel) themeLabel.textContent = t(lang, "optTheme");
@@ -227,31 +244,31 @@ function paintSettingsFlash() {
   });
 }
 
+function syncApplied(next) {
+  const normalized = normalizePrefs(next);
+  const draft = reconcileJobDraft({ textures: pendingTex, devMode: pendingDev }, applied, normalized);
+  applied = normalized;
+  pendingTex = draft.textures;
+  pendingDev = draft.devMode;
+  lang = applied.lang;
+  devMode = applied.devMode;
+  setDevModeCache(devMode);
+  if (texToggle) texToggle.checked = pendingTex;
+  if (devToggle) devToggle.checked = pendingDev;
+  applyStaticI18n();
+}
+
 async function persistInstant(partial) {
   const next = await savePrefs(partial);
-  applied = next;
-  lang = next.lang;
-  devMode = next.devMode === true;
-  applyTheme(document.documentElement, next.theme);
-  applyTheme(document.body, next.theme);
-  applyStaticI18n();
+  syncApplied(await loadPrefs());
   return next;
 }
 
 async function applyJobPrefs() {
-  const next = await savePrefs({
-    textures: pendingTex,
-    devMode: pendingDev,
-  });
-  applied = next;
-  pendingTex = next.textures === true;
-  pendingDev = next.devMode === true;
-  devMode = next.devMode === true;
-  setDevModeCache(devMode);
-  if (texToggle) texToggle.checked = pendingTex;
-  if (devToggle) devToggle.checked = pendingDev;
+  const patch = jobPrefsPatch({ textures: pendingTex, devMode: pendingDev }, applied);
+  const next = await savePrefs(patch);
   appliedOk = true;
-  applyStaticI18n();
+  syncApplied(await loadPrefs());
   return next;
 }
 
@@ -321,9 +338,7 @@ btnDl.addEventListener("click", async () => {
 
   try {
     const saved = await loadPrefs();
-    applied = saved;
-    pendingTex = !!(texToggle && texToggle.checked);
-    pendingDev = !!(devToggle && devToggle.checked);
+    syncApplied(saved);
     if (isJobDirty({ textures: pendingTex, devMode: pendingDev }, saved)) {
       setStatus(t(lang, "settingsDirty"), "warn");
     }
@@ -332,18 +347,15 @@ btnDl.addEventListener("click", async () => {
     // Prefer page pipeline: content script dumps WebGL-captured textures first
     let pageResult = null;
     try {
-      pageResult = await Promise.race([
-        chrome.tabs.sendMessage(tab.id, {
-          action: "downloadCurrent",
-          downloadTextures: flags.downloadTextures,
-          devMode: flags.devMode,
-          packMode: flags.packMode,
-          maxTextureEdge: flags.maxTextureEdge,
-        }),
-        new Promise((_, rej) =>
-          setTimeout(() => rej(new Error("page timeout")), 15 * 60 * 1000)
-        ),
-      ]);
+      pageResult = await chrome.tabs.sendMessage(tab.id, {
+        action: "downloadCurrent",
+        downloadTextures: flags.downloadTextures,
+        devMode: flags.devMode,
+        packMode: flags.packMode,
+        maxTextureEdge: flags.maxTextureEdge,
+        saveAs: flags.saveAs,
+        downloadFolder: flags.downloadFolder,
+      });
     } catch (pageErr) {
       appendLiveLog(
         `page download unavailable: ${
@@ -353,6 +365,10 @@ btnDl.addEventListener("click", async () => {
       pageResult = null;
     }
 
+    if (pageResult && pageResult.logText) {
+      liveLog = pageResult.logText.split("\n");
+      renderDevPanel();
+    }
     if (pageResult && pageResult.ok) {
       setProgress(100);
       readyEl.textContent = t(lang, "downloadOk");
@@ -367,6 +383,7 @@ btnDl.addEventListener("click", async () => {
     }
     if (pageResult && pageResult.error) {
       appendLiveLog(`page error: ${pageResult.error}`);
+      if (pageResult.code === "ZIP_SAVE_FAILED") throw new Error(pageResult.error);
       // fall through to popup-side download without captures
       setStatus(t(lang, "pageBusy"));
     }
@@ -382,6 +399,8 @@ btnDl.addEventListener("click", async () => {
         downloadTextures: flags.downloadTextures,
         packMode: flags.packMode,
         maxTextureEdge: flags.maxTextureEdge,
+        saveAs: flags.saveAs,
+        downloadFolder: flags.downloadFolder,
         onLog: (entry) => {
           if (!entry) return;
           appendLiveLog(
@@ -395,7 +414,8 @@ btnDl.addEventListener("click", async () => {
 
     if (!result.savedByBackground && result.zip) {
       appendLiveLog("client-side save fallback");
-      await saveZip(result.zip, result.zipName);
+      const saved = await saveZip(result.zip, result.zipName, flags.saveAs, flags.downloadFolder);
+      result.zipName = saved.filename || result.zipName;
     }
 
     if (result.logText) {
@@ -478,6 +498,24 @@ if (devToggle) {
   });
 }
 
+if (saveAsToggle) {
+  saveAsToggle.addEventListener("change", async () => {
+    saveAsToggle.disabled = true;
+    try {
+      await persistInstant({ saveAs: saveAsToggle.checked });
+    } catch (error) {
+      saveAsToggle.checked = applied.saveAs === true;
+      setStatus(error.message || String(error), "err");
+    } finally {
+      saveAsToggle.disabled = false;
+    }
+  });
+}
+chrome.storage.onChanged.addListener((changes, area) => {
+  if (area !== "local" || !changes.sf_prefs) return;
+  if (changes.sf_prefs.newValue) syncApplied(changes.sf_prefs.newValue);
+});
+
 btnCopyLog.addEventListener("click", () => copyLogToClipboard());
 if (btnSaveLog) {
   btnSaveLog.addEventListener("click", () => {
@@ -509,6 +547,11 @@ async function init() {
     texToggle.disabled = false;
   }
   if (devToggle) devToggle.checked = pendingDev;
+  if (saveAsToggle) saveAsToggle.disabled = false;
+  folderUI = mountDownloadFolder(document, {
+    t, getLang: () => lang, getFolder: () => applied.downloadFolder,
+    onSave: folder => persistInstant({ downloadFolder: folder }),
+  });
 
   if (devMode) {
     const last = await readLastRunLog();
@@ -529,6 +572,7 @@ async function init() {
     })
   );
   applyStaticI18n();
+  updateUI = mountUpdateUI(document, () => lang);
   await refresh();
 }
 

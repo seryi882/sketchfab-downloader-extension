@@ -37,6 +37,8 @@
   let appliedOk = false;
   let appliedTextures = false;
   let appliedPack = "full";
+  let appliedSaveAs = false;
+  let appliedDownloadFolder = "";
   let appliedEdge = 0;
   let settingsApi = null;
   let uiSettings = null;
@@ -358,20 +360,36 @@
     );
   }
 
+  function syncPanelPrefs(next) {
+    const p = settingsApi ? settingsApi.normalizePrefs(next) : next;
+    const root = document.getElementById("sf-dl-root");
+    const tex = root?.querySelector("#sf-dl-textoggle");
+    const dev = root?.querySelector("#sf-dl-devtoggle");
+    const draft = uiSettings?.reconcileJobDraft(
+      { textures: tex ? tex.checked : appliedTextures, devMode: dev ? dev.checked : devMode },
+      { textures: appliedTextures, devMode },
+      p
+    ) || p;
+    appliedTextures = p.textures === true;
+    devMode = p.devMode === true;
+    appliedSaveAs = p.saveAs === true;
+    appliedDownloadFolder = p.downloadFolder || "";
+    appliedPack = p.packMode === "glb" ? "glb" : "full";
+    appliedEdge = p.maxTextureEdge === 2048 || p.maxTextureEdge === 4096 ? p.maxTextureEdge : 0;
+    pendingTheme = p.theme === "dark" ? "dark" : "light";
+    pendingLang = p.lang === "ru" || p.lang === "zh" ? p.lang : "en";
+    lang = pendingLang;
+    if (tex) tex.checked = !!draft.textures;
+    if (dev) dev.checked = !!draft.devMode;
+    if (root && settingsApi?.applyTheme) settingsApi.applyTheme(root, pendingTheme);
+    else if (root) root.setAttribute("data-theme", pendingTheme);
+    applyPanelI18n(root);
+  }
+
   async function persistInstantPanel(partial) {
     if (!settingsApi || !settingsApi.savePrefs) return null;
     const next = await settingsApi.savePrefs(partial);
-    appliedPack = next.packMode === "glb" ? "glb" : "full";
-    appliedEdge =
-      next.maxTextureEdge === 2048 || next.maxTextureEdge === 4096
-        ? next.maxTextureEdge
-        : 0;
-    pendingTheme = next.theme === "dark" ? "dark" : "light";
-    pendingLang = next.lang === "ru" || next.lang === "zh" ? next.lang : "en";
-    lang = pendingLang;
-    const root = document.getElementById("sf-dl-root");
-    if (root && settingsApi.applyTheme) settingsApi.applyTheme(root, next.theme);
-    applyPanelI18n(root);
+    syncPanelPrefs(await settingsApi.loadPrefs());
     return next;
   }
 
@@ -559,10 +577,10 @@
 
   async function ensureDevFlag() {
     try {
-      const { isDevMode } = await import(
-        chrome.runtime.getURL("lib/devlog.js")
-      );
-      devMode = await isDevMode();
+      const { loadPrefs } = await import(chrome.runtime.getURL("lib/settings.js"));
+      const prefs = await loadPrefs();
+      if (settingsApi && document.getElementById("sf-dl-root")) syncPanelPrefs(prefs);
+      else devMode = prefs.devMode;
     } catch (_) {
       devMode = false;
     }
@@ -653,6 +671,8 @@
       if (job && (job.devMode === true || job.devMode === false)) {
         wantDev = job.devMode === true;
       }
+      let saveAs = appliedSaveAs;
+      let downloadFolder = appliedDownloadFolder;
       let packMode = appliedPack === "glb" ? "glb" : "full";
       let maxTextureEdge = appliedEdge === 2048 || appliedEdge === 4096 ? appliedEdge : 0;
       if (!job || typeof job.downloadTextures !== "boolean") {
@@ -661,6 +681,8 @@
           const prefs = await s.loadPrefs();
           wantTextures = prefs.textures === true;
           wantDev = prefs.devMode === true;
+          saveAs = prefs.saveAs === true;
+          downloadFolder = prefs.downloadFolder;
           packMode = prefs.packMode === "glb" ? "glb" : "full";
           maxTextureEdge =
             prefs.maxTextureEdge === 2048 || prefs.maxTextureEdge === 4096
@@ -677,6 +699,8 @@
           maxTextureEdge = job.maxTextureEdge;
         }
       }
+      if (typeof job?.saveAs === "boolean") saveAs = job.saveAs;
+      if (typeof job?.downloadFolder === "string") downloadFolder = job.downloadFolder;
       if (isSettingsDirty()) {
         setStatus(tt("settingsDirty"));
       }
@@ -695,6 +719,8 @@
             downloadTextures: wantTextures,
             packMode,
             maxTextureEdge,
+            saveAs,
+            downloadFolder,
             capturedTextures,
             onLog: (entry) => {
               if (!entry) return;
@@ -723,6 +749,8 @@
               downloadTextures: wantTextures,
               packMode,
               maxTextureEdge,
+              saveAs,
+              downloadFolder,
               capturedTextures: [],
               onLog: (entry) => {
                 if (!entry) return;
@@ -742,7 +770,8 @@
       if (!result.savedByBackground && result.zip) {
         setStatus(`${tt("saving")} ${result.zipName}…`);
         appendLog("client-side save fallback");
-        await saveZip(result.zip, result.zipName);
+        const saved = await saveZip(result.zip, result.zipName, saveAs, downloadFolder);
+        result.zipName = saved.filename || result.zipName;
       }
 
       if (result.logText) {
@@ -778,6 +807,8 @@
   }
 
   function applyPanelI18n(root) {
+    root?._sfUpdateUI?.render();
+    root?._sfFolderUI?.render();
     if (!root) return;
     root.setAttribute("lang", lang);
     const title = root.querySelector("#sf-dl-title-text");
@@ -824,6 +855,12 @@
     if (texHint) texHint.textContent = tt("optTexturesHint");
     const devHint = root.querySelector("#sf-dl-devhint");
     if (devHint) devHint.textContent = tt("optDevHint");
+    const saveAsLab = root.querySelector("#sf-dl-save-as-label");
+    const saveAsHint = root.querySelector("#sf-dl-save-as-hint");
+    const saveAsToggle = root.querySelector("#sf-dl-save-as-toggle");
+    if (saveAsLab) saveAsLab.textContent = tt("optSaveAs");
+    if (saveAsHint) saveAsHint.textContent = tt("optSaveAsHint");
+    if (saveAsToggle) saveAsToggle.checked = appliedSaveAs;
     const gh = root.querySelector("#sf-dl-gh");
     if (gh) gh.textContent = tt("githubRepo");
     const themeLab = root.querySelector("#sf-dl-theme-label");
@@ -850,6 +887,8 @@
           devMode,
           packMode: appliedPack,
           maxTextureEdge: appliedEdge,
+          saveAs: appliedSaveAs,
+          downloadFolder: appliedDownloadFolder,
         },
         (lng, key, vars) => tt(key, vars),
         lang
@@ -868,9 +907,7 @@
     lang = code === "ru" || code === "zh" ? code : "en";
     pendingLang = lang;
     if (settingsApi && settingsApi.savePrefs) {
-      const next = await settingsApi.savePrefs({ lang });
-      lang = next.lang;
-      pendingLang = lang;
+      await persistInstantPanel({ lang });
     } else if (i18n && i18n.setLang) {
       lang = await i18n.setLang(lang);
       pendingLang = lang;
@@ -907,6 +944,10 @@
           <button id="sf-dl-tab-set" class="sf-tab" type="button">Settings</button>
         </nav>
         <div id="sf-dl-body">
+          <div class="sf-update-banner" data-sf-update-banner hidden role="status">
+            <strong data-sf-release-text></strong>
+            <a target="_blank" rel="noopener noreferrer"></a>
+          </div>
           <section id="sf-dl-pane-dl" class="sf-pane active">
             <div id="sf-dl-ready">Ready to download</div>
             <div id="sf-dl-job" class="sf-set-hint"></div>
@@ -930,6 +971,11 @@
           </section>
           <section id="sf-dl-pane-set" class="sf-pane">
             <p id="sf-dl-settings-title" class="sf-settings-title">Settings</p>
+            <div class="sf-setting sf-update-controls" data-sf-update-controls>
+              <strong data-sf-current-version></strong>
+              <p class="sf-update-status" data-sf-update-status role="status" aria-live="polite"></p>
+              <button class="sf-secondary" data-sf-check-update type="button">Check for updates</button>
+            </div>
             <div class="sf-setting">
               <label>
                 <input id="sf-dl-textoggle" type="checkbox" />
@@ -943,6 +989,21 @@
                 <span id="sf-dl-devlabel">Dev mode</span>
               </label>
               <p id="sf-dl-devhint" class="sf-set-hint"></p>
+            </div>
+            <div class="sf-setting">
+              <label>
+                <input id="sf-dl-save-as-toggle" type="checkbox" disabled />
+                <span id="sf-dl-save-as-label">Show Save As dialog</span>
+              </label>
+              <p id="sf-dl-save-as-hint" class="sf-set-hint"></p>
+            </div>
+            <div class="sf-setting sf-folder-setting" data-sf-download-folder>
+              <label for="sf-dl-download-folder" data-folder-label>Default download folder</label>
+              <input id="sf-dl-download-folder" data-folder-input type="text" placeholder="Sketchfab/Models" maxlength="512" spellcheck="false" autocomplete="off" disabled />
+              <p class="sf-set-hint" data-folder-hint></p>
+              <button class="sf-secondary" type="button" data-folder-save>Save folder</button>
+              <button class="sf-folder-link" type="button" data-folder-browser>Browser download settings</button>
+              <p class="sf-folder-feedback" data-folder-feedback role="status" aria-live="polite"></p>
             </div>
             <div class="sf-setting">
               <span id="sf-dl-theme-label" class="sf-set-cap">Theme</span>
@@ -975,6 +1036,9 @@
       <button id="sf-dl-fab" type="button" title="Sketchfab Downloader">⬇</button>
     `;
     document.documentElement.appendChild(root);
+    import(chrome.runtime.getURL("lib/ui-updates.js"))
+      .then(({ mountUpdateUI }) => { root._sfUpdateUI = mountUpdateUI(root, () => lang); })
+      .catch(() => {});
 
     const panel = root.querySelector("#sf-dl-panel");
     const closeBtn = root.querySelector("#sf-dl-close");
@@ -1019,6 +1083,9 @@
         uiSettings = ui;
         const prefs = await s.loadPrefs();
         appliedTextures = prefs.textures === true;
+        devMode = prefs.devMode === true;
+        appliedSaveAs = prefs.saveAs === true;
+        appliedDownloadFolder = prefs.downloadFolder;
         appliedPack = prefs.packMode === "glb" ? "glb" : "full";
         appliedEdge = prefs.maxTextureEdge === 2048 || prefs.maxTextureEdge === 4096
           ? prefs.maxTextureEdge
@@ -1041,6 +1108,27 @@
             paintSettingsFlash();
           });
         }
+        const saveAsToggle = root.querySelector("#sf-dl-save-as-toggle");
+        if (saveAsToggle) {
+          saveAsToggle.checked = appliedSaveAs;
+          saveAsToggle.disabled = false;
+          saveAsToggle.addEventListener("change", async () => {
+            saveAsToggle.disabled = true;
+            try {
+              await persistInstantPanel({ saveAs: saveAsToggle.checked });
+            } catch (error) {
+              saveAsToggle.checked = appliedSaveAs;
+              setStatus(error.message || String(error));
+            } finally {
+              saveAsToggle.disabled = false;
+            }
+          });
+        }
+        root._sfFolderUI = ui.mountDownloadFolder(root, {
+          t: (_lang, key, vars) => tt(key, vars),
+          getLang: () => lang, getFolder: () => appliedDownloadFolder,
+          onSave: folder => persistInstantPanel({ downloadFolder: folder }),
+        });
         s.applyTheme(root, prefs.theme);
         bindSettingsPills(root);
 
@@ -1050,20 +1138,13 @@
             e.preventDefault();
             e.stopPropagation();
             try {
-              const next = await s.savePrefs({
-                textures: !!(texToggle && texToggle.checked),
-                devMode: !!(devToggle && devToggle.checked),
-              });
-              appliedTextures = next.textures === true;
-              if (texToggle) texToggle.checked = next.textures === true;
-              if (devToggle) devToggle.checked = next.devMode === true;
-              devMode = next.devMode === true;
-              try {
-                const d = await import(chrome.runtime.getURL("lib/devlog.js"));
-                d.setDevModeCache(devMode);
-              } catch (_) {}
+              const patch = ui.jobPrefsPatch(
+                { textures: !!texToggle?.checked, devMode: !!devToggle?.checked },
+                { textures: appliedTextures, devMode }
+              );
+              await s.savePrefs(patch);
               appliedOk = true;
-              applyPanelI18n(root);
+              syncPanelPrefs(await s.loadPrefs());
               setStatus(tt("settingsSaved"));
               paintSettingsFlash();
             } catch (err) {
@@ -1097,6 +1178,7 @@
     });
 
     function openPanel() {
+      void root._sfUpdateUI?.refresh();
       panel.hidden = false;
       fab.hidden = true;
       metaEl.textContent = `${tt("uidLabel")}: ${currentUid() || "—"}`;
@@ -1270,6 +1352,8 @@
               msg.devMode === true || msg.devMode === false
                 ? msg.devMode === true
                 : undefined,
+            saveAs: typeof msg.saveAs === "boolean" ? msg.saveAs : undefined,
+            downloadFolder: typeof msg.downloadFolder === "string" ? msg.downloadFolder : undefined,
             packMode:
               msg.packMode === "glb" || msg.packMode === "full"
                 ? msg.packMode
@@ -1283,11 +1367,13 @@
           });
         })
         .then((r) =>
-          sendResponse({ ok: true, name: r.name, zipName: r.zipName })
+          sendResponse({ ok: true, name: r.name, zipName: r.zipName, logText: r.logText })
         )
         .catch((e) =>
           sendResponse({
             ok: false,
+            code: e?.code,
+            logText: e?.logText,
             error: e && e.message ? e.message : String(e),
           })
         );
@@ -1310,47 +1396,16 @@
   try {
     chrome.storage.onChanged.addListener((changes, area) => {
       if (area !== "local") return;
-      if (changes.sf_lang) {
-        const v = changes.sf_lang.newValue;
-        if ((v === "en" || v === "ru" || v === "zh") && v !== lang) {
-          lang = v;
-          applyPanelI18n(document.getElementById("sf-dl-root"));
-        }
+      if (changes.sf_prefs?.newValue) {
+        syncPanelPrefs(changes.sf_prefs.newValue);
+        return;
       }
-      if (changes.sf_dev_mode) {
-        devMode = !!changes.sf_dev_mode.newValue;
-        renderDevUi();
-      }
-      if (changes.sf_prefs && changes.sf_prefs.newValue) {
-        const p = changes.sf_prefs.newValue;
-        appliedTextures = p.textures === true;
-        appliedPack = p.packMode === "glb" ? "glb" : "full";
-        appliedEdge =
-          p.maxTextureEdge === 2048 || p.maxTextureEdge === 4096
-            ? p.maxTextureEdge
-            : 0;
-        pendingTheme = p.theme === "dark" ? "dark" : "light";
-        pendingLang = p.lang === "ru" || p.lang === "zh" ? p.lang : "en";
-        lang = pendingLang;
-        devMode = p.devMode === true;
-        const dirty = isSettingsDirty();
-        const el = document.querySelector("#sf-dl-textoggle");
-        const devEl = document.querySelector("#sf-dl-devtoggle");
-        if (!dirty) {
-          if (el) {
-            el.checked = p.textures === true;
-            el.disabled = false;
-          }
-          if (devEl) devEl.checked = p.devMode === true;
-          appliedOk = true;
-        }
-        const root = document.getElementById("sf-dl-root");
-        if (root && settingsApi && settingsApi.applyTheme) {
-          settingsApi.applyTheme(root, pendingTheme);
-        } else if (root) {
-          root.setAttribute("data-theme", pendingTheme);
-        }
-        applyPanelI18n(document.getElementById("sf-dl-root"));
+      // Legacy-only notifications (e.g. data from a previous version).
+      if (changes.sf_lang || changes.sf_dev_mode || changes.sf_download_textures || changes.sf_theme) {
+        import(chrome.runtime.getURL("lib/settings.js"))
+          .then(s => s.loadPrefs())
+          .then(syncPanelPrefs)
+          .catch(() => {});
       }
     });
   } catch (_) {}

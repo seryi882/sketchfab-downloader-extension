@@ -1,4 +1,4 @@
-import { extractUid } from "../lib/sf-api.js";
+import { parseBulkLinks } from "../lib/bulk-queue.js";
 import { downloadModelInBackground } from "../lib/run-download.js";
 import { saveZip } from "../lib/save.js";
 import {
@@ -7,8 +7,8 @@ import {
   createLangSwitch,
   updateLangSwitch,
 } from "../lib/i18n.js";
-import { isDevMode } from "../lib/devlog.js";
 import { getTheme, applyTheme, loadPrefs, savePrefs } from "../lib/settings.js";
+import { mountUpdateUI } from "../lib/ui-updates.js";
 
 const linksEl = document.getElementById("links");
 const btnStart = document.getElementById("btn-start");
@@ -25,8 +25,10 @@ const langHost = document.getElementById("lang-switch");
 let stopRequested = false;
 let running = false;
 let lang = "en";
+let updateUI = null;
 
 function applyI18n() {
+  updateUI?.render();
   document.documentElement.lang = lang;
   document.title = t(lang, "bulkTitle");
   titleEl.textContent = t(lang, "bulkTitle");
@@ -40,40 +42,18 @@ function applyI18n() {
   updateLangSwitch(langHost, lang);
 }
 
-function parseLinks(text) {
-  const lines = String(text || "")
-    .split(/\r?\n/)
-    .map((l) => l.trim())
-    .filter(Boolean);
-  const out = [];
-  const seen = new Set();
-  for (const line of lines) {
-    let url = line;
-    const uid = extractUid(line);
-    if (!uid) continue;
-    if (!/^https?:\/\//i.test(url)) {
-      url = `https://sketchfab.com/3d-models/${uid}`;
-    }
-    const key = uid.toLowerCase();
-    if (seen.has(key)) continue;
-    seen.add(key);
-    out.push({ uid: key, url });
-  }
-  return out;
-}
-
-function addItem(url) {
+function addItem(entry) {
   const div = document.createElement("div");
   div.className = "item";
   div.innerHTML = `<div class="title"></div><div class="msg"></div>`;
-  div.querySelector(".title").textContent = url;
+  div.querySelector(".title").textContent = t(lang, "bulkLine", { line: entry.lineNumber }) + ": " + entry.input;
   div.querySelector(".msg").textContent = t(lang, "bulkQueued");
-  logEl.prepend(div);
+  logEl.appendChild(div);
   return {
     el: div,
     set(msg, state) {
       div.querySelector(".msg").textContent = msg;
-      div.classList.remove("ok", "err", "run");
+      div.classList.remove("ok", "err", "run", "skip");
       if (state) div.classList.add(state);
     },
   };
@@ -87,9 +67,29 @@ btnStop.addEventListener("click", () => {
 
 btnStart.addEventListener("click", async () => {
   if (running) return;
-  const items = parseLinks(linksEl.value);
+  const entries = parseBulkLinks(linksEl.value);
+  const items = [];
+  let invalid = 0, duplicates = 0, skipped = 0, ok = 0, fail = 0;
+  logEl.innerHTML = "";
+  for (const entry of entries) {
+    const row = addItem(entry);
+    if (entry.status === "invalid") {
+      invalid++;
+      row.set(t(lang, "bulkInvalidLine"), "err");
+    } else if (entry.status === "duplicate") {
+      duplicates++;
+      row.set(t(lang, "bulkDuplicateLine", { line: entry.firstLine }), "skip");
+    } else {
+      items.push({ ...entry, row });
+    }
+  }
+
+  function counts() {
+    return t(lang, "bulkInputCounts", { invalid, duplicates, skipped });
+  }
+
   if (!items.length) {
-    summaryEl.textContent = t(lang, "bulkNoLinks");
+    summaryEl.textContent = t(lang, "bulkNoLinks") + (entries.length ? " " + counts() : "");
     return;
   }
 
@@ -97,61 +97,54 @@ btnStart.addEventListener("click", async () => {
   stopRequested = false;
   btnStart.disabled = true;
   btnStop.disabled = false;
-  logEl.innerHTML = "";
-  let ok = 0;
-  let fail = 0;
-
-  for (let i = 0; i < items.length; i++) {
-    if (stopRequested) break;
-    const { url } = items[i];
-    const row = addItem(url);
-    row.set(
-      `[${i + 1}/${items.length}] ${t(lang, "bulkStarting")}`,
-      "run"
-    );
-    summaryEl.textContent = `${t(lang, "bulkDownloading")} ${i + 1} / ${
-      items.length
-    }…`;
-    try {
-      const devMode = await isDevMode();
-      const prefs = await loadPrefs();
-      const result = await downloadModelInBackground(
-        url,
-        (msg) => {
-          row.set(`[${i + 1}/${items.length}] ${msg}`, "run");
-        },
-        {
-          devMode,
-          downloadTextures: prefs.textures === true,
-          packMode: prefs.packMode === "glb" ? "glb" : "full",
-          maxTextureEdge:
-            prefs.maxTextureEdge === 2048 || prefs.maxTextureEdge === 4096
-              ? prefs.maxTextureEdge
-              : 0,
+  let i = 0;
+  try {
+    for (; i < items.length; i++) {
+      if (stopRequested) break;
+      const { url, row } = items[i];
+      row.set(`[${i + 1}/${items.length}] ${t(lang, "bulkStarting")}`, "run");
+      summaryEl.textContent = `${t(lang, "bulkDownloading")} ${i + 1} / ${items.length}… ${counts()}`;
+      try {
+        const prefs = await loadPrefs();
+        const result = await downloadModelInBackground(
+          url,
+          msg => row.set(`[${i + 1}/${items.length}] ${msg}`, "run"),
+          {
+            devMode: prefs.devMode === true,
+            saveAs: prefs.saveAs === true,
+            downloadFolder: prefs.downloadFolder,
+            downloadTextures: prefs.textures === true,
+            packMode: prefs.packMode === "glb" ? "glb" : "full",
+            maxTextureEdge: prefs.maxTextureEdge === 2048 || prefs.maxTextureEdge === 4096
+              ? prefs.maxTextureEdge : 0,
+          }
+        );
+        if (!result.savedByBackground && result.zip) {
+          const saved = await saveZip(result.zip, result.zipName, prefs.saveAs, prefs.downloadFolder);
+          result.zipName = saved.filename || result.zipName;
         }
-      );
-      if (!result.savedByBackground && result.zip) {
-        await saveZip(result.zip, result.zipName);
+        row.set(
+          `✅ ${result.name} — ${result.zipName}${result.hasGlb ? " (glb)" : ""}${result.zipBytes ? ` · ${result.zipBytes} B` : ""}`,
+          "ok"
+        );
+        ok++;
+      } catch (e) {
+        row.set(`❌ ${e.message || e}`, "err");
+        fail++;
       }
-      row.set(
-        `✅ ${result.name} — ${result.zipName}${
-          result.hasGlb ? " (glb)" : ""
-        }${result.zipBytes ? ` · ${result.zipBytes} B` : ""}`,
-        "ok"
-      );
-      ok++;
-    } catch (e) {
-      row.set(`❌ ${e.message || e}`, "err");
-      fail++;
     }
+  } finally {
+    for (; i < items.length; i++) {
+      items[i].row.set(t(lang, "bulkSkippedLine"), "skip");
+      skipped++;
+    }
+    running = false;
+    btnStart.disabled = false;
+    btnStop.disabled = true;
+    summaryEl.textContent = (stopRequested
+      ? t(lang, "bulkStopped", { ok, fail })
+      : t(lang, "bulkFinished", { ok, fail })) + " " + counts();
   }
-
-  running = false;
-  btnStart.disabled = false;
-  btnStop.disabled = true;
-  summaryEl.textContent = stopRequested
-    ? t(lang, "bulkStopped", { ok, fail })
-    : t(lang, "bulkFinished", { ok, fail });
 });
 
 async function init() {
@@ -167,6 +160,7 @@ async function init() {
     })
   );
   applyI18n();
+  updateUI = mountUpdateUI(document, () => lang);
 }
 
 init();

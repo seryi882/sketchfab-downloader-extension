@@ -456,6 +456,42 @@
         font-size: 11px;
         word-break: break-all;
       }
+
+      .sf-update-banner {
+        padding: 10px 12px;
+        border: 1px solid var(--blue);
+        border-radius: 10px;
+        background: var(--card);
+        color: var(--text);
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        justify-content: space-between;
+        gap: 6px 12px;
+        margin-bottom: 8px;
+      }
+      .sf-update-banner[hidden] { display: none !important; }
+      .sf-update-banner a { color: var(--link); text-decoration: underline; font-weight: 600; }
+      .sf-update-controls .sf-update-status { margin: 5px 0 9px; color: var(--muted); font-size: 12px; line-height: 1.4; }
+      .sf-update-controls button { width: 100%; }
+      .sf-update-controls button:disabled { opacity: .55; cursor: wait; }
+
+      .sf-folder-setting [data-folder-label] { display: block; margin-bottom: 6px; }
+      .sf-folder-setting [data-folder-input] {
+        display: block; width: 100%; min-width: 0; padding: 8px 10px; box-sizing: border-box;
+        color: var(--text); background: var(--bg); border: 1px solid var(--line);
+        border-radius: 8px; font: inherit;
+      }
+      .sf-folder-setting [data-folder-input][aria-invalid="true"] { border-color: var(--err); }
+      .sf-folder-setting [data-folder-hint] { padding-left: 0; margin: 6px 0 8px; }
+      .sf-folder-setting [data-folder-save] { display: block; width: 100%; box-sizing: border-box; }
+      .sf-folder-setting .sf-folder-link {
+        all: unset; display: block; margin: 8px 0 0; font: inherit; font-size: 12px;
+        color: var(--link); cursor: pointer; text-decoration: underline;
+      }
+      .sf-folder-setting .sf-folder-link:focus-visible { outline: 2px solid var(--blue); }
+      .sf-folder-setting .sf-folder-feedback { margin: 6px 0 0; color: var(--text); font-size: 12px; }
+      .sf-folder-setting .sf-folder-feedback:empty { display: none; }
     </style>
   </head>
   <body>
@@ -474,6 +510,10 @@
       </button>
     </nav>
     <main>
+      <div class="sf-update-banner" data-sf-update-banner hidden role="status">
+          <strong data-sf-release-text></strong>
+          <a target="_blank" rel="noopener noreferrer"></a>
+        </div>
       <section id="pane-dl" class="pane active">
         <p class="tagline" id="tagline">
           <span class="dot">●</span> No account · Auto keys · glTF (GLB)
@@ -509,6 +549,11 @@
       </section>
       <section id="pane-set" class="pane">
         <p class="tagline" id="settings-title">Settings</p>
+        <div class="setting sf-update-controls" data-sf-update-controls>
+          <strong data-sf-current-version></strong>
+          <p class="sf-update-status" data-sf-update-status role="status" aria-live="polite"></p>
+          <button class="secondary" data-sf-check-update type="button">Check for updates</button>
+        </div>
         <div class="setting">
           <label>
             <input id="tex-toggle" type="checkbox" />
@@ -522,6 +567,21 @@
             <span id="dev-label">Dev mode</span>
           </label>
           <p class="hint" id="dev-hint"></p>
+        </div>
+        <div class="setting">
+          <label>
+            <input id="save-as-toggle" type="checkbox" disabled />
+            <span id="save-as-label">Show Save As dialog</span>
+          </label>
+          <p class="hint" id="save-as-hint"></p>
+        </div>
+        <div class="setting sf-folder-setting" data-sf-download-folder>
+          <label for="download-folder" data-folder-label>Default download folder</label>
+          <input id="download-folder" data-folder-input type="text" placeholder="Sketchfab/Models" maxlength="512" spellcheck="false" autocomplete="off" disabled />
+          <p class="hint" data-folder-hint></p>
+          <button class="secondary" type="button" data-folder-save>Save folder</button>
+          <button class="sf-folder-link" type="button" data-folder-browser>Browser download settings</button>
+          <p class="sf-folder-feedback" data-folder-feedback role="status" aria-live="polite"></p>
         </div>
         <div class="setting">
           <span id="theme-label" class="set-cap">Theme</span>

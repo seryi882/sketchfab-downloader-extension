@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
+  createPrefsWriter,
   normalizePrefs,
   languageFromLocale,
   loadPrefs,
@@ -76,6 +77,8 @@ test("savePrefs persists language in canonical and legacy storage", async () => 
       },
     },
   };
+  const writer = createPrefsWriter(chrome);
+  chrome.runtime = { sendMessage: async msg => ({ ok: true, prefs: await writer(msg.partial) }) };
   try {
     const next = await savePrefs({ lang: "zh" });
     assert.equal(next.lang, "zh");
@@ -127,4 +130,37 @@ test("formatJobStatus includes archive and size", () => {
   assert.match(s, /Dev: off/);
   assert.match(s, /GLB only/);
   assert.match(s, /Original/);
+});
+
+test("Save As is off by default, including old settings, and only boolean true enables it", () => {
+  assert.equal(normalizePrefs({}).saveAs, false);
+  assert.equal(normalizePrefs({ saveAs: "true" }).saveAs, false);
+  assert.equal(normalizePrefs({ saveAs: true }).saveAs, true);
+  assert.equal(jobFlagsFromPrefs({ saveAs: true }).saveAs, true);
+  assert.equal(jobFlagsFromPrefs({}).saveAs, false);
+  assert.equal(prefsFromUi({ saveAsToggle: { checked: true } }).saveAs, true);
+  assert.equal(isJobDirty({ saveAs: true }, { saveAs: false }), false);
+  assert.match(formatJobStatus({ saveAs: true }, t, "en"), /Save As: on/);
+});
+
+test("Save As persists across reload and independent settings changes", async t => {
+  const original = globalThis.chrome;
+  const stored = { sf_prefs: { textures: true, theme: "dark", lang: "ru", packMode: "glb" } };
+  globalThis.chrome = { storage: { local: {
+    get: async () => ({ ...stored }),
+    set: async values => Object.assign(stored, values),
+  } } };
+  t.after(() => { if (original === undefined) delete globalThis.chrome; else globalThis.chrome = original; });
+  const writer = createPrefsWriter(chrome);
+  chrome.runtime = { sendMessage: async msg => ({ ok: true, prefs: await writer(msg.partial) }) };
+  assert.equal((await loadPrefs()).saveAs, false);
+  await savePrefs({ saveAs: true });
+  assert.equal((await loadPrefs()).saveAs, true);
+  await savePrefs({ theme: "light" });
+  assert.equal((await loadPrefs()).saveAs, true);
+  await savePrefs({ saveAs: false });
+  const prefs = await loadPrefs();
+  assert.equal(prefs.saveAs, false);
+  assert.equal(prefs.textures, true);
+  assert.equal(prefs.packMode, "glb");
 });

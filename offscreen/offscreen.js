@@ -21,14 +21,14 @@ function emit(msg) {
  *
  * @param {Uint8Array} zip
  * @param {string} filename
- * @returns {Promise<number>} download id
+ * @returns {Promise<object>} download result
  */
-async function saveViaServiceWorker(zip, filename) {
+async function saveViaServiceWorker(zip, filename, saveAs, downloadFolder) {
   const blob = new Blob([zip], { type: "application/zip" });
   const url = URL.createObjectURL(blob);
   let res;
   try {
-    res = await chrome.runtime.sendMessage({ action: "saveZip", url, filename });
+    res = await chrome.runtime.sendMessage({ action: "saveZip", url, filename, saveAs: saveAs === true, downloadFolder });
   } catch (e) {
     try {
       URL.revokeObjectURL(url);
@@ -41,13 +41,10 @@ async function saveViaServiceWorker(zip, filename) {
     } catch (_) {}
     throw new Error((res && res.error) || "Service worker could not save the ZIP");
   }
-  // Keep the blob alive long enough for the browser to start reading it.
-  setTimeout(() => {
-    try {
-      URL.revokeObjectURL(url);
-    } catch (_) {}
-  }, 120_000);
-  return res.downloadId;
+  // Completed, verified saves no longer need the large blob in memory.
+  if (res.nameVerified) URL.revokeObjectURL(url);
+  else setTimeout(() => URL.revokeObjectURL(url), 120_000);
+  return res;
 }
 
 async function runDownload(payload) {
@@ -85,15 +82,21 @@ async function runDownload(payload) {
     type: "progress",
     text: `Saving ${result.zipName} (${zip.length} bytes)…`,
   });
-  const downloadId = await saveViaServiceWorker(zip, result.zipName);
+  let saved;
+  try {
+    saved = await saveViaServiceWorker(zip, result.zipName, payload.saveAs, payload.downloadFolder);
+  } catch (error) {
+    error.code = "ZIP_SAVE_FAILED";
+    throw error;
+  }
   return {
-    zipName: result.zipName,
+    zipName: saved.filename || result.zipName,
     name: result.name,
     author: result.author,
     hasGlb: !!result.hasGlb,
     fileCount: result.fileCount || 0,
     zipBytes: zip.length,
-    downloadId,
+    downloadId: saved.downloadId,
     saved: true,
   };
 }
@@ -108,6 +111,7 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
       sendResponse({
         ok: false,
         error: e && e.message ? e.message : String(e),
+        code: e?.code,
         stack: e && e.stack ? e.stack : "",
       })
     );

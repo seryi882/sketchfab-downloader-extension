@@ -1,11 +1,9 @@
 /**
- * Thin service worker:
- * - Relays panel ↔ offscreen (heavy decrypt / descramble / ZIP)
+ * Chromium service worker / Firefox event page:
+ * - Chromium relays panel ↔ offscreen (heavy decrypt / descramble / ZIP)
+ * - Firefox runs the same pipeline in its DOM-capable background page
  * - Keeps itself alive while a job runs
  * 4K texture packs OOM the SW; the offscreen page has a real heap.
- *
- * Firefox has no chrome.offscreen, but its MV3 background is an event page with
- * a DOM and a normal heap, so there the pipeline runs right here.
  */
 import {
   clearSessionLog,
@@ -13,10 +11,17 @@ import {
   formatSessionLog,
   isDevMode,
   persistLastRunLog,
+  readLastRunLog,
   setDevModeCache,
 } from "./lib/devlog.js";
-import { downloadModel } from "./lib/pipeline.js";
-import { zipDownloadOptions } from "./lib/zip-download-options.js";
+import { downloadNamedZip, installZipFilenameHandler } from "./lib/zip-download-manager.js";
+import { createPrefsWriter, loadPrefs } from "./lib/settings.js";
+import { installUpdateChecks } from "./lib/updates.js";
+
+const updateChecker = installUpdateChecks(chrome);
+const writePrefs = createPrefsWriter(chrome);
+
+installZipFilenameHandler(chrome, data => devLog("info", "Filename suggested", data));
 
 function post(port, msg) {
   try {
@@ -28,9 +33,11 @@ function post(port, msg) {
 
 let panelPort = null;
 let keepTimer = null;
+let activeJobs = 0;
 
 function startKeepAlive() {
-  stopKeepAlive();
+  activeJobs++;
+  if (keepTimer !== null) return;
   keepTimer = setInterval(() => {
     try {
       chrome.runtime.getPlatformInfo(() => {});
@@ -39,9 +46,34 @@ function startKeepAlive() {
 }
 
 function stopKeepAlive() {
-  if (keepTimer) {
+  activeJobs = Math.max(0, activeJobs - 1);
+  if (!activeJobs && keepTimer !== null) {
     clearInterval(keepTimer);
     keepTimer = null;
+  }
+}
+
+function useOffscreenDocument() {
+  return typeof chrome.offscreen?.createDocument === "function";
+}
+
+function isFirefox() {
+  return chrome.runtime.getURL?.("").startsWith("moz-extension:") === true;
+}
+
+// Both browser paths use the same DownloadOptions, completion verification,
+// filename handling and diagnostics (including the selected Save As/folder).
+async function saveZipUrl(url, filename, saveAs, folder) {
+  try {
+    const result = await downloadNamedZip(url, filename, saveAs, chrome, data => {
+      devLog("info", "Save started", data);
+    }, folder);
+    const level = result.nameVerified && (!result.nameMatches || result.folderMatches === false) && !result.saveAs ? "warn" : "info";
+    devLog(level, result.nameVerified ? "Save completed" : "Save completed; filename not verified", result);
+    return result;
+  } catch (error) {
+    devLog("error", "Save failed", { message: error?.message || String(error), filename, saveAs });
+    throw error;
   }
 }
 
@@ -64,34 +96,6 @@ async function ensureOffscreen() {
     if (/already exists|duplicate/i.test(m)) return;
     throw e;
   }
-}
-
-/** Resolves once the file is on disk, so the event page outlives its blob URL. */
-async function saveFromEventPage(zip, filename) {
-  const url = URL.createObjectURL(new Blob([zip], { type: "application/zip" }));
-  try {
-    const id = await chrome.downloads.download(zipDownloadOptions(url, filename));
-    for (;;) {
-      const [item] = await chrome.downloads.search({ id });
-      if (!item || item.state === "complete") return id;
-      if (item.state === "interrupted") {
-        throw new Error(`Save failed: ${item.error || "interrupted"}`);
-      }
-      await new Promise((r) => setTimeout(r, 250));
-    }
-  } finally {
-    URL.revokeObjectURL(url);
-  }
-}
-
-/** Firefox path: same payload and result shape as the offscreen document. */
-async function runInEventPage(payload, onProgress) {
-  const { url, target, action, ...options } = payload;
-  const { zip, ...result } = await downloadModel(url, onProgress, options);
-  if (!zip || !zip.length) throw new Error("Pipeline returned empty ZIP");
-  onProgress(`Saving ${result.zipName} (${zip.length} bytes)…`);
-  const downloadId = await saveFromEventPage(zip, result.zipName);
-  return { ok: true, ...result, zipBytes: zip.length, downloadId };
 }
 
 chrome.runtime.onConnect.addListener((port) => {
@@ -140,18 +144,26 @@ chrome.runtime.onConnect.addListener((port) => {
         captures: captures.length,
       });
       emitProgress("Background: starting…");
-      const useOffscreen = !!chrome.offscreen;
+      const useOffscreen = useOffscreenDocument();
       if (useOffscreen) {
         emitProgress("Opening offscreen worker (needed for 2K/4K texture packs)…");
         await ensureOffscreen();
+      } else {
+        if (typeof document === "undefined") {
+          throw new Error("Browser requires a DOM-capable background page or an offscreen document");
+        }
+        emitProgress("Processing model in the background page…");
       }
 
+      const prefs = await loadPrefs();
       const payload = {
         target: "offscreen",
         action: "download",
         url,
         capturedTextures: captures,
         devMode: wantDev,
+        saveAs: typeof msg.saveAs === "boolean" ? msg.saveAs : prefs.saveAs,
+        downloadFolder: typeof msg.downloadFolder === "string" ? msg.downloadFolder : prefs.downloadFolder,
       };
       if (msg.downloadTextures === true || msg.downloadTextures === false) {
         payload.downloadTextures = msg.downloadTextures === true;
@@ -166,7 +178,13 @@ chrome.runtime.onConnect.addListener((port) => {
       ) {
         payload.maxTextureEdge = msg.maxTextureEdge;
       }
-      let result = useOffscreen ? null : await runInEventPage(payload, emitProgress);
+      // Import only in Firefox's DOM event page. Chromium's service worker
+      // doesn't load the heavy conversion pipeline or use dynamic imports.
+      let result;
+      if (!useOffscreen) {
+        const { runInEventPage } = await import("./lib/event-page-download.js");
+        result = await runInEventPage(payload, emitProgress, saveZipUrl);
+      }
       for (let attempt = 0; useOffscreen && attempt < 8; attempt++) {
         result = await new Promise((resolve) => {
           chrome.runtime.sendMessage(payload, (res) => {
@@ -180,7 +198,9 @@ chrome.runtime.onConnect.addListener((port) => {
         });
         if (result && result.ok) break;
         if (!result || !result.retry || attempt === 7) {
-          throw new Error((result && result.error) || "Offscreen download failed");
+          const error = new Error((result && result.error) || "Offscreen download failed");
+          error.code = result?.code;
+          throw error;
         }
         await new Promise((r) => setTimeout(r, 200));
       }
@@ -206,6 +226,7 @@ chrome.runtime.onConnect.addListener((port) => {
       post(port, {
         type: "error",
         error: message,
+        code: e?.code,
         stack: wantDev ? stack : undefined,
         logText: wantDev ? formatSessionLog() : "",
       });
@@ -231,6 +252,45 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
     return false;
   }
 
+  if (msg.action === "savePrefs" || msg.action === "setDevMode") {
+    const patch = msg.action === "setDevMode" ? { devMode: msg.on === true } : msg.partial;
+    // Keep the worker alive until the queued write has completed.
+    startKeepAlive();
+    writePrefs(patch).then(prefs => {
+      if (activeJobs === 1) setDevModeCache(prefs.devMode);
+      sendResponse({ ok: true, prefs, devMode: prefs.devMode });
+    }, error => {
+      sendResponse({ ok: false, error: error?.message || String(error) });
+    }).finally(stopKeepAlive);
+    return true;
+  }
+
+  if (msg.action === "checkUpdates") {
+    if (!updateChecker) {
+      sendResponse({ ok: false, error: "Update checker unavailable" });
+      return false;
+    }
+    updateChecker.check({ force: msg.force === true }).then(
+      update => sendResponse({ ok: true, update }),
+      () => sendResponse({ ok: false, error: "Update check failed" })
+    );
+    return true;
+  }
+
+  if (msg.action === "openDownloadsSettings") {
+    // Firefox rejects tabs.create() for its privileged about:preferences
+    // page. Give localized manual instructions rather than a broken button.
+    if (isFirefox()) {
+      sendResponse({ ok: true, manual: true });
+      return false;
+    }
+    chrome.tabs.create({ url: "chrome://settings/downloads" }).then(
+      () => sendResponse({ ok: true }),
+      () => sendResponse({ ok: false, error: "Cannot open browser download settings" })
+    );
+    return true;
+  }
+
   if (msg.action === "openBulkPage") {
     const url = chrome.runtime.getURL("bulk/bulk.html");
     chrome.tabs.create({ url }).then(
@@ -243,42 +303,26 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
   // The offscreen document builds the ZIP blob but has no chrome.downloads,
   // so it hands the blob URL here for the actual save.
   if (msg.action === "saveZip") {
-    const options = zipDownloadOptions(msg.url, msg.filename);
-    chrome.downloads.download(
-      options,
-      (downloadId) => {
-        const err = chrome.runtime.lastError;
-        if (err || downloadId === undefined || downloadId === null) {
-          const message = (err && err.message) || "chrome.downloads.download returned no id";
-          devLog("error", "Save failed", { message });
-          sendResponse({ ok: false, error: message });
-          return;
-        }
-        devLog("info", "Save started", { downloadId, filename: options.filename });
-        sendResponse({ ok: true, downloadId });
-      }
-    );
+    startKeepAlive();
+    (async () => {
+      const folder = typeof msg.downloadFolder === "string" ? msg.downloadFolder : (await loadPrefs()).downloadFolder;
+      return saveZipUrl(msg.url, msg.filename, msg.saveAs === true, folder);
+    })().then(result => {
+      sendResponse({ ok: true, ...result });
+    }, error => {
+      const message = error?.message || String(error);
+      sendResponse({ ok: false, error: message, code: "ZIP_SAVE_FAILED" });
+    }).finally(stopKeepAlive);
     return true;
   }
 
   if (msg.action === "getDevMode") {
-    isDevMode().then((on) => sendResponse({ ok: true, devMode: on }));
-    return true;
-  }
-
-  if (msg.action === "setDevMode") {
-    import("./lib/devlog.js").then(async ({ setDevMode }) => {
-      const on = await setDevMode(!!msg.on);
-      sendResponse({ ok: true, devMode: on });
-    });
+    loadPrefs().then(prefs => sendResponse({ ok: true, devMode: prefs.devMode }));
     return true;
   }
 
   if (msg.action === "getLastLog") {
-    import("./lib/devlog.js").then(async ({ readLastRunLog }) => {
-      const last = await readLastRunLog();
-      sendResponse({ ok: true, ...last });
-    });
+    readLastRunLog().then(last => sendResponse({ ok: true, ...last }));
     return true;
   }
 

@@ -67,12 +67,14 @@
 
 #sf-dl-panel {
   pointer-events: auto;
-  width: 360px;
+  width: min(360px, calc(100vw - 32px));
+  max-height: calc(100vh - 32px);
   background: var(--bg);
   border: 1px solid var(--line);
   border-radius: 14px;
   box-shadow: var(--panel-shadow);
-  overflow: hidden;
+  overflow-x: hidden;
+  overflow-y: auto;
   backdrop-filter: blur(10px);
 }
 
@@ -493,3 +495,39 @@
 #sf-dl-fab:hover {
   transform: translateY(-1px) scale(1.04);
 }
+
+      #sf-dl-root .sf-update-banner {
+        padding: 10px 12px;
+        border: 1px solid var(--blue);
+        border-radius: 10px;
+        background: var(--card);
+        color: var(--text);
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        justify-content: space-between;
+        gap: 6px 12px;
+        margin-bottom: 8px;
+      }
+      #sf-dl-root .sf-update-banner[hidden] { display: none !important; }
+      #sf-dl-root .sf-update-banner a { color: var(--link); text-decoration: underline; font-weight: 600; }
+      #sf-dl-root .sf-update-controls .sf-update-status { margin: 5px 0 9px; color: var(--muted); font-size: 12px; line-height: 1.4; }
+      #sf-dl-root .sf-update-controls button { width: auto; }
+      #sf-dl-root .sf-update-controls button:disabled { opacity: .55; cursor: wait; }
+
+      #sf-dl-root .sf-folder-setting [data-folder-label] { display: block; margin-bottom: 6px; }
+      #sf-dl-root .sf-folder-setting [data-folder-input] {
+        display: block; width: 100%; min-width: 0; padding: 8px 10px; box-sizing: border-box;
+        color: var(--text); background: var(--bg); border: 1px solid var(--line);
+        border-radius: 8px; font: inherit;
+      }
+      #sf-dl-root .sf-folder-setting [data-folder-input][aria-invalid="true"] { border-color: var(--err); }
+      #sf-dl-root .sf-folder-setting [data-folder-hint] { padding-left: 0; margin: 6px 0 8px; }
+      #sf-dl-root .sf-folder-setting [data-folder-save] { display: block; width: 100%; box-sizing: border-box; }
+      #sf-dl-root .sf-folder-setting .sf-folder-link {
+        all: unset; display: block; margin: 8px 0 0; font: inherit; font-size: 12px;
+        color: var(--link); cursor: pointer; text-decoration: underline;
+      }
+      #sf-dl-root .sf-folder-setting .sf-folder-link:focus-visible { outline: 2px solid var(--blue); }
+      #sf-dl-root .sf-folder-setting .sf-folder-feedback { margin: 6px 0 0; color: var(--text); font-size: 12px; }
+      #sf-dl-root .sf-folder-setting .sf-folder-feedback:empty { display: none; }

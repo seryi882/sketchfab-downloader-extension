@@ -282,6 +282,9 @@ h2 {
 .item.err .msg {
   color: var(--err);
 }
+.item.skip .msg {
+  color: var(--warn);
+}
 .item.run {
   border-color: rgba(251, 191, 36, 0.3);
 }
@@ -294,3 +297,22 @@ h2 {
     flex-direction: column;
   }
 }
+
+      .sf-update-banner {
+        padding: 10px 12px;
+        border: 1px solid var(--blue);
+        border-radius: 10px;
+        background: var(--card);
+        color: var(--text);
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        justify-content: space-between;
+        gap: 6px 12px;
+        margin-bottom: 8px;
+      }
+      .sf-update-banner[hidden] { display: none !important; }
+      .sf-update-banner a { color: var(--link); text-decoration: underline; font-weight: 600; }
+      .sf-update-controls .sf-update-status { margin: 5px 0 9px; color: var(--muted); font-size: 12px; line-height: 1.4; }
+      .sf-update-controls button { width: 100%; }
+      .sf-update-controls button:disabled { opacity: .55; cursor: wait; }
